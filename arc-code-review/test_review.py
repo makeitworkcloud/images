@@ -12,6 +12,7 @@ class ReviewTest(unittest.TestCase):
             "repository": "example/pilot", "pull_request": 1,
             "base_sha": "a" * 40, "head_sha": "b" * 40,
             "diff": "-before\n+after", "requirements": "Rename the example.",
+            "base_conventions": "Keep the existing public interface.",
         }
         self.policy = "Synthetic reviewer and rubric. Return JSON only."
         self.model = {"providerID": "fixture", "id": "fixture"}
