@@ -52,21 +52,24 @@ jobs:
         env:
           SKIP: no-commit-to-branch
 
+      - name: Test synthetic review contract
+        run: python -m unittest discover -s arc-code-review
+
       - name: Report validation on pull request
         if: >-
           always() && github.event_name == 'pull_request' &&
           github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          VALIDATION_FAILED: ${{ steps.pre-commit.outcome == 'failure' }}
+          VALIDATION_FAILED: ${{ failure() || steps.pre-commit.outcome == 'failure' }}
         with:
           script: |
             const marker = '<!-- images-ci-status -->';
             const failed = process.env.VALIDATION_FAILED === 'true';
             const workflowUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const body = failed
-              ? `${marker}\n## Image CI failed\n\nPre-commit validation failed. [View the workflow run](${workflowUrl}).`
-              : `${marker}\n## Image CI passed\n\nPre-commit validation passed. [View the workflow run](${workflowUrl}).`;
+              ? `${marker}\n## Image CI failed\n\nValidation failed. [View the workflow run](${workflowUrl}).`
+              : `${marker}\n## Image CI passed\n\nValidation passed. [View the workflow run](${workflowUrl}).`;
             const { data: comments } = await github.rest.issues.listComments({
               owner: context.repo.owner,
               repo: context.repo.repo,
