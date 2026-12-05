@@ -2,9 +2,11 @@ import json
 import unittest
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from io import BytesIO
 from threading import Event, Thread
 from unittest.mock import Mock, patch
 
+from endpoint import review_app
 from review import MAX_REPLY, MAX_REQUEST, Rejected, review
 from upstream import OutcomeUnknown, generate
 
@@ -152,3 +154,74 @@ class UpstreamTest(unittest.TestCase):
         with self.assertRaises(OutcomeUnknown):
             self.call(timeout=1)
         self.assertEqual(len(self.requests), 1)
+
+
+class EndpointTest(unittest.TestCase):
+    def setUp(self):
+        self.request = {
+            "repository": "example/pilot", "pull_request": 1,
+            "base_sha": "a" * 40, "head_sha": "b" * 40,
+            "diff": "-before\n+after", "requirements": "Rename the example.",
+            "base_conventions": "Keep the existing public interface.",
+        }
+        self.reply = ReviewTest.reply('{"verdict":"PASS","summary":"OK","findings":[]}')
+        self.generate = Mock(return_value=self.reply)
+        self.app = review_app(
+            key=b"fixture", repository="example/pilot", policy="Synthetic review instructions.",
+            model={"providerID": "fixture", "id": "fixture"}, generate=self.generate,
+        )
+
+    def call(self, **changes):
+        body = json.dumps(self.request).encode()
+        env = {
+            "PATH_INFO": "/review", "REQUEST_METHOD": "POST", "CONTENT_TYPE": "application/json",
+            "CONTENT_LENGTH": str(len(body)), "HTTP_AUTHORIZATION": "Bearer fixture",
+            "wsgi.input": BytesIO(body), **changes,
+        }
+        start = Mock()
+        answer = json.loads(b"".join(self.app(env, start)))
+        status, headers = start.call_args.args
+        self.assertEqual(dict(headers)["Cache-Control"], "no-store")
+        return status[:3], answer
+
+    def test_non_review_routes_and_invalid_credentials_do_not_generate(self):
+        for status, changes in (
+            ("404", {"PATH_INFO": "/api/session"}), ("404", {"QUERY_STRING": "model=other"}),
+            ("405", {"REQUEST_METHOD": "GET"}), ("401", {"HTTP_AUTHORIZATION": "Bearer wrong"}),
+            ("415", {"CONTENT_TYPE": "text/plain"}),
+            ("413", {"CONTENT_LENGTH": str(MAX_REQUEST + 1)}),
+            ("400", {"wsgi.input": BytesIO(b"")}),
+        ):
+            with self.subTest(status=status):
+                actual, answer = self.call(**changes)
+                self.assertEqual(actual, status)
+                self.assertNotIn("verdict", answer)
+        self.generate.assert_not_called()
+
+    def test_first_call_blocks_overlap_then_releases_slot(self):
+        def generate(payload):
+            blocked, answer = self.call()
+            self.assertEqual(blocked, "503")
+            self.assertNotIn("verdict", answer)
+            return self.reply
+
+        self.generate.side_effect = generate
+        for _ in range(2):
+            status, answer = self.call()
+            self.assertEqual(status, "200")
+            self.assertEqual(answer["head_sha"], self.request["head_sha"])
+        self.assertEqual(self.generate.call_count, 2)
+
+    def test_rejected_verdict_does_not_latch_slot(self):
+        self.generate.return_value = b"not-json"
+        status, answer = self.call()
+        self.assertEqual(status, "422")
+        self.assertNotIn("verdict", answer)
+        self.generate.return_value = self.reply
+        self.assertEqual(self.call()[0], "200")
+
+    def test_unknown_outcome_stops_admission_for_this_process(self):
+        self.generate.side_effect = OutcomeUnknown("internal detail")
+        self.assertEqual(self.call(), ("503", {"error": "upstream outcome unknown"}))
+        self.assertEqual(self.call(), ("503", {"error": "review unavailable"}))
+        self.generate.assert_called_once()

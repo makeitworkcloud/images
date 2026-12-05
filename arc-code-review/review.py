@@ -47,8 +47,15 @@ def nonempty(value):
     return isinstance(value, str) and bool(value.strip())
 
 
+def authorized(caller_key, expected_key):
+    return bool(
+        isinstance(caller_key, bytes) and expected_key
+        and hmac.compare_digest(caller_key, expected_key)
+    )
+
+
 def review(body, caller_key, *, expected_key, repository, policy, model, generate):
-    if not isinstance(caller_key, bytes) or not expected_key or not hmac.compare_digest(caller_key, expected_key):
+    if not authorized(caller_key, expected_key):
         raise Rejected("unauthorized")
     if not nonempty(policy):
         raise Rejected("missing policy")
