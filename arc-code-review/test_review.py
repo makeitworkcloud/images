@@ -1,8 +1,12 @@
 import json
 import unittest
-from unittest.mock import Mock
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from threading import Event, Thread
+from unittest.mock import Mock, patch
 
 from review import MAX_REPLY, MAX_REQUEST, Rejected, review
+from upstream import OutcomeUnknown, generate
 
 
 class ReviewTest(unittest.TestCase):
@@ -82,3 +86,69 @@ class ReviewTest(unittest.TestCase):
         self.fake.side_effect = TimeoutError("fixture timeout")
         with self.assertRaisesRegex(Rejected, "generation unavailable"):
             self.call()
+
+
+class UpstreamTest(unittest.TestCase):
+    def setUp(self):
+        self.reply = b'{"data":{"text":"fixture"}}'
+        self.status = 200
+        self.requests = []
+        self.release = Event()
+        fixture = self
+
+        class FakeOpenCode(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                fixture.requests.append((self.path, self.headers["Authorization"], json.loads(body)))
+                self.send_response(fixture.status)
+                self.send_header("Content-Length", str(len(fixture.reply)))
+                self.send_header("Location", "/do-not-follow")
+                self.end_headers()
+                if fixture.reply == b"stall":
+                    fixture.release.wait(3)
+                else:
+                    self.wfile.write(fixture.reply)
+
+            def log_message(self, *args):
+                pass
+
+        self.server = HTTPServer(("127.0.0.1", 0), FakeOpenCode)
+        self.addCleanup(self.server.server_close)
+        thread = Thread(target=self.server.serve_forever)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(self.server.shutdown)
+        self.addCleanup(self.release.set)
+        self.payload = {"prompt": "fixture", "model": {"providerID": "test", "id": "test"}}
+
+    def call(self, timeout=2):
+        def connect(host, port, **options):
+            self.assertEqual((host, port), ("127.0.0.1", 4096))
+            return HTTPConnection(host, self.server.server_port, **options)
+
+        with patch("upstream.HTTPConnection", side_effect=connect):
+            return generate(self.payload, username="fixture", password="example", timeout=timeout)
+
+    def test_fixed_route_and_request(self):
+        self.assertEqual(self.call(), self.reply)
+        self.assertEqual(self.requests, [(
+            "/api/experimental/generate", "Basic Zml4dHVyZTpleGFtcGxl", self.payload,
+        )])
+
+    def test_redirect_is_not_followed(self):
+        self.status = 307
+        with self.assertRaises(OutcomeUnknown):
+            self.call()
+        self.assertEqual(len(self.requests), 1)
+
+    def test_oversize_reply_is_rejected(self):
+        self.reply = b" " * (MAX_REPLY + 1)
+        with self.assertRaises(OutcomeUnknown):
+            self.call()
+        self.assertEqual(len(self.requests), 1)
+
+    def test_stalled_reply_is_unknown_and_not_retried(self):
+        self.reply = b"stall"
+        with self.assertRaises(OutcomeUnknown):
+            self.call(timeout=1)
+        self.assertEqual(len(self.requests), 1)
