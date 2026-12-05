@@ -10,4 +10,6 @@ RUN curl --fail --silent --show-error --location --output /tmp/opencode.tgz \
     && rm /tmp/opencode.tgz /tmp/opencode.sha512
 
 USER runner
-RUN version="$(opencode --version)" && test "$version" = 2.0.22
+RUN version="$(NO_COLOR=1 opencode --version)" \
+    && printf '%s\n' "$version" \
+    && test "${version##* }" = v2.0.22
