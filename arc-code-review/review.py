@@ -24,11 +24,18 @@ def unique_object(pairs):
     return result
 
 
+def reject_constant(value):
+    raise ValueError("Invalid JSON constant")
+
+
 def read_object(body, limit):
     if not isinstance(body, bytes) or len(body) > limit:
         raise Rejected("invalid size")
     try:
-        value = json.loads(body.decode("utf-8"), object_pairs_hook=unique_object)
+        value = json.loads(
+            body.decode("utf-8"), object_pairs_hook=unique_object,
+            parse_constant=reject_constant,
+        )
     except (ValueError, RecursionError):
         raise Rejected("invalid JSON") from None
     if not isinstance(value, dict):

@@ -40,6 +40,23 @@ class ReviewTest(unittest.TestCase):
         self.assertTrue(payload["prompt"].startswith(self.policy))
         self.assertEqual(json.loads(payload["prompt"].splitlines()[-1]), self.request)
 
+    def test_other_verdicts_and_blocker_consistency(self):
+        finding = {
+            "blocking": True, "location": "example.py", "consequence": "Missing behavior",
+            "recommendation": "Retain behavior",
+        }
+        for verdict, findings in (("HOLD", []), ("CHANGES_REQUIRED", [finding])):
+            with self.subTest(verdict=verdict):
+                self.fake.return_value = self.reply(json.dumps({
+                    "verdict": verdict, "summary": "Not ready", "findings": findings,
+                }))
+                self.assertEqual(self.call()["verdict"], verdict)
+        self.fake.return_value = self.reply(json.dumps({
+            "verdict": "PASS", "summary": "Inconsistent", "findings": [finding],
+        }))
+        with self.assertRaises(Rejected):
+            self.call()
+
     def test_rejected_client_input_never_calls_backend(self):
         for args in ({"key": b"wrong"}, {"body": b" " * (MAX_REQUEST + 1)}, {"body": b"{}"}):
             with self.subTest(args=list(args)), self.assertRaises(Rejected):
@@ -51,6 +68,7 @@ class ReviewTest(unittest.TestCase):
 
     def test_invalid_generation_does_not_produce_a_verdict(self):
         for reply in (
+            self.fake.return_value[:-1] + b', "invalid": NaN}',
             b"not-json", b" " * (MAX_REPLY + 1), self.reply("not-json"),
             self.reply('{"verdict":"HOLD","verdict":"PASS","summary":"OK","findings":[]}'),
             self.reply('{"verdict":"PASS","summary":"OK","findings":[],"head_sha":"fake"}'),
