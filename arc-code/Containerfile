@@ -1,0 +1,13 @@
+FROM --platform=linux/amd64 ghcr.io/actions/actions-runner:2.337.0
+
+USER root
+RUN curl --fail --silent --show-error --location --output /tmp/opencode.tgz \
+      https://registry.npmjs.org/@opencode/cli-linux-x64-baseline/-/cli-linux-x64-baseline-2.0.22.tgz \
+    && printf '%s  %s\n' '9f05728e7ba0ebcbf50347a69037f6f0650cdfb9b93e388582ed976e7dee8cd1dd9d2774bf8dd8af91bb4c3d574ef01b5e0f99bf8ea15f40af20d268acbb8e14' /tmp/opencode.tgz > /tmp/opencode.sha512 \
+    && sha512sum --check /tmp/opencode.sha512 \
+    && tar -xzf /tmp/opencode.tgz -O package/bin/opencode > /usr/local/bin/opencode \
+    && chmod 0755 /usr/local/bin/opencode \
+    && rm /tmp/opencode.tgz /tmp/opencode.sha512
+
+USER runner
+RUN version="$(opencode --version)" && test "$version" = 2.0.22
