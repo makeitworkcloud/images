@@ -1,4 +1,4 @@
-FROM alpine:3.24
+FROM alpine:3.25
 
 LABEL description="Minimal Alpine image with GitHub CLI for automation tasks"
 LABEL org.opencontainers.image.source="https://github.com/makeitworkcloud/images"
