@@ -1,4 +1,4 @@
-FROM --platform=linux/amd64 ghcr.io/actions/actions-runner:2.337.0
+FROM --platform=linux/amd64 ghcr.io/actions/actions-runner:2.339.1
 
 USER root
 RUN curl --fail --silent --show-error --location --output /tmp/opencode.tgz \
